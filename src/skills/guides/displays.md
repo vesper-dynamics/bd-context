@@ -1,0 +1,1 @@
+Group connected outputs under the DRM card that reported each connector. Count connectors separately from cards. Connector presence alone cannot establish active output, resolution, refresh rate, desktop scaling or the rendering GPU. For a missing monitor, check the connector first, then the compositor's active output list.

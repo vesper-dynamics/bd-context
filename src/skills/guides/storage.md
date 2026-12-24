@@ -1,0 +1,1 @@
+List whole devices by name, model, type and size. The size field is bytes. Label binary conversions GiB or TiB. Separate physical disks, virtual devices and removable storage before summing anything. Avoid double counting partitions or mapped layers. Filesystem free space and drive health each need distinct evidence.

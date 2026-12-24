@@ -1,0 +1,1 @@
+Use model and logical_cpus from the CPU source. Logical CPUs are threads, not physical cores. Report physical cores only with consistent topology. Never use memory MT/s as CPU frequency. Missing fields are unknown. Keep host topology separate from scheduling limits. For performance claims, obtain a timed workload and distinguish CPU saturation from I/O waits.

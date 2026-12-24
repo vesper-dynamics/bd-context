@@ -1,0 +1,1 @@
+Report only recognized process names and observed listening TCP ports. A process can be a client or a runner. Hidden processes or socket owners make the snapshot incomplete. A listener cannot prove API health, model residency or accelerator use.

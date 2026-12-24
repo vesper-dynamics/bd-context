@@ -1,0 +1,1 @@
+Group entries by port and vendor/product ID. The inventory includes root hubs. Separate hubs from attached peripherals and count duplicate IDs on different ports separately. Use the identified count and report unreadable or omitted entries. A missing name can be a lookup failure. Partial coverage cannot establish that an adapter is absent.

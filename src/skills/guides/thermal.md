@@ -1,0 +1,1 @@
+Group sensors by device and keep each reading with its label and unit. Separate current temperatures and fan speeds from alarm thresholds. Flag missing sensors and read failures. A single hot reading needs load and time context. For a cooling investigation, compare an idle sample and a repeatable workload before proposing changes to fan control.

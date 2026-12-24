@@ -1,0 +1,1 @@
+Identify joystick interfaces from input class names and udev tags. The bus type describes the kernel interface. Virtual devices and multiple interfaces can mislead device counts. Missing tags or controllers cannot rule out plugged-in hardware. Never read input events.

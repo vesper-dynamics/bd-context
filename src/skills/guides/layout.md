@@ -1,0 +1,1 @@
+Read the block device tree and preserve the association between partitions, filesystem types, sizes and mount points. Multiple mount points can refer to one filesystem. Do not infer disk usage, complete mount coverage or the absence of other devices.

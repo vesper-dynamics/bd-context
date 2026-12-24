@@ -1,0 +1,1 @@
+List observed kernel sound cards by name and index. An index can change across boots. For a playback issue, distinguish a missing card from a muted sink, the wrong default, or application routing. Ask for the affected stream and the sound server's current device list if routing was not observed. Check the chosen sink with one playback test before suggesting configuration changes.

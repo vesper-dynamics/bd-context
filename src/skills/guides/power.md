@@ -1,0 +1,1 @@
+Report the power sources visible in the snapshot. Names alone say nothing about charge, health or which supply is active. For a battery health question, compare full and design capacities only when both are positive and share a unit. For a drain problem, compare measurements over a stated interval with AC state and workload held constant.

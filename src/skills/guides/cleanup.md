@@ -1,0 +1,1 @@
+First identify the filesystem under pressure and measure the largest contributors within it. Separate caches, logs, snapshots and user documents. Review ownership, age, active use and recoverability. Offer a dry run or a list of exact candidates before any removal. Avoid broad wildcard deletion. Recheck available space on the same filesystem after an approved change.
