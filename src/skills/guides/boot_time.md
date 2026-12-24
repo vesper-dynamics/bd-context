@@ -1,0 +1,1 @@
+Report measured startup phases and total exactly as shown. Time to a target does not measure time to an interactive desktop. If the timing service is unavailable, report the gap. Never substitute uptime or sum overlapping unit times.

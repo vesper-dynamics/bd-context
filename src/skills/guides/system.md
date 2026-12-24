@@ -1,0 +1,1 @@
+Answer the requested aspect first. For a broad overview give distribution, architecture, kernel, CPU, RAM, swap and root space when present. observed_module_gib is the observed physical module total in GiB. Keep it separate from kernel_total and available. For an evaluation discuss tradeoffs relevant to the user's goal. Mention only missing facts that affect this answer.

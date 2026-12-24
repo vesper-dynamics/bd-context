@@ -1,0 +1,1 @@
+Name the observed CPU, governor and scaling driver together. The governor is a policy. It cannot establish clock speed or performance under load. Check other policy domains before generalizing from CPU0. A tuning plan should record the current policy first, change one setting at a time and compare the same workload under similar thermal conditions.

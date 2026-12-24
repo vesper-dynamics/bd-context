@@ -1,0 +1,1 @@
+Start with the scope of the unit list. Compare enabled units with their observed runtime state, separating active, inactive, failed and unknown. Presets describe defaults. A successful oneshot unit may already be inactive. Before suggesting a change, check the unit's purpose, last exit status, dependencies and relevant journal entries.

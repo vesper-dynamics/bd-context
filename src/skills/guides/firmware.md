@@ -1,0 +1,1 @@
+Pair the board vendor and model with the observed firmware vendor, version and date. Keep missing fields unknown. A date alone cannot establish whether a newer release is suitable. For a change after an update, compare the device inventory and relevant settings before and after. Require a confirmed board revision and vendor guidance for update advice.

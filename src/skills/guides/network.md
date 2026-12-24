@@ -1,0 +1,1 @@
+Match the interface to its PCI slot, product description, IDs and bound driver in the same record. Distinguish a candidate product family from an exact model. Separate virtual interfaces and loopback from physical adapters. For connectivity, check link, address, route and name resolution in order. Report only observed layers. A link state alone cannot prove Internet access.

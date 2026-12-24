@@ -1,0 +1,1 @@
+Start with the launch session type, then the reported desktop and session name. Keep application backends separate from the session protocol. An X display may come from XWayland. If a variable is absent, say which fact is missing. Confirm a suspected backend issue with an affected application's own diagnostics before changing session settings.

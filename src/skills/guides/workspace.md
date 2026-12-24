@@ -1,0 +1,1 @@
+Use WORK=$(mktemp -d) && printf '%s\n' "$WORK" for a temporary directory. Keep WORK in the persistent shell. Guard later writes with [ -n "$WORK" ] && [ -d "$WORK" ] and quote paths. Write literal text with printf, preserving requested capitalization. Verify the directory and each file's contents separately. Print the resolved path. Leave cleanup to an explicit request.

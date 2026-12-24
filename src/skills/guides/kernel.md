@@ -1,0 +1,1 @@
+Report the running release and any visible module count. A count cannot identify the driver bound to a device. For a regression, establish the device ID, current binding, the last working release and comparable observations from each boot. Keep firmware, kernel and configuration changes as separate hypotheses.
