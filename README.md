@@ -35,3 +35,7 @@ check reports byte count and whether owner execute permission is required.
 Expected text is omitted from the check summary. The intended command can
 still contain the same text. An intended check alone conveys no result.
 Hosts supply process memory conversions and retain the original KiB values.
+
+### Revolving working context
+
+`working::compact_ranked` fits authorized, relevance-ordered groups into an exact JSON byte budget, preserving each group intact (including competing versions) and reporting omissions. Call it on fresh observations, attention changes or a freshness tick. Always recompute against original retained records. This is a model-neutral compaction primitive, not a persistent store or a background collector. bd-collaboration owns activity windows, their causal history, switching, and merging. A stable user/agent profile stays separate from the revolving evidence.

@@ -16,6 +16,7 @@ pub mod scope;
 pub use bd_praxis as praxis;
 mod ranking;
 pub mod selection;
+pub mod working;
 
 #[cfg(feature = "guides")]
 pub mod skills;
