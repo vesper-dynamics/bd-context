@@ -1,6 +1,10 @@
 # bd-context
 
+<img align="right" src="assets/repo-mark.svg" alt="Layered context with selected evidence" width="96" height="96">
+
 Select evidence and assemble requests within explicit budgets.
+
+Part of the [Baby Dragon](https://github.com/vesper-dynamics/baby-dragon) Rust project family.
 
 Use evidence::Query with an authorized reader. Focus ranks known shapes. Cleaning masks common secrets but cannot guarantee their absence. Budget reserves output and framing, then checks actual encoded size. build_external produces the sealed text-only envelope. The guides feature adds Linux task methods without enabling I/O.
 
@@ -8,7 +12,7 @@ Use `skills::Diagnostic::from_question` with the guides feature to select a sing
 
 ## Try it
 
-Use Rust 1.100.1 on Linux. Keep local dependencies in sibling directories. Direct siblings — `bd-praxis`, `bd-search`. Each sibling has its own lockfile and lists its dependencies in turn. The [project guide](../baby-dragon/README.md) can print the complete checkout set.
+Use Rust 1.100.1 on Linux. Keep local dependencies in sibling directories. Direct siblings — `bd-praxis`, `bd-search`. Each sibling has its own lockfile and lists its dependencies in turn. The [project guide](https://github.com/vesper-dynamics/baby-dragon/blob/main/README.md) can print the complete checkout set.
 
 ```sh
 cargo run --locked --example basic

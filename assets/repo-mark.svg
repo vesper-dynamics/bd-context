@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" role="img" aria-labelledby="title">
+  <title id="title">Layered context with selected evidence</title>
+  <rect x="2" y="2" width="92" height="92" rx="19" fill="#171321" stroke="#342942" stroke-width="2"/>
+  <g fill="none" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">
+    <path d="m19 44 29 16 29-16M19 55l29 16 29-16" stroke="#f4f0fc"/>
+    <path d="m19 33 29-16 29 16-29 16z" stroke="#bd9bf4"/>
+    <circle cx="48" cy="33" r="3.5" fill="#bd9bf4" stroke="none"/>
+  </g>
+</svg>
