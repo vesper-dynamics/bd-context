@@ -1,6 +1,6 @@
 # Change history
 
-## 0.5.0-dev · 2026-12-16 · unreleased
+## 0.5.0 · 2026-12-16 · unreleased
 
 Derived from the tracked Weft source at `9ec77472c43c595b4a873b20128f6551098765f3`. Earlier history remains in the original repository.
 
