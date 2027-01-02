@@ -1,5 +1,9 @@
 # Change history
 
+## 0.7.1 · Unreleased
+
+- The guides for processes, graphics, controllers, Bluetooth, USB and power describe what Weft now observes. `Ranking::Cpu` means use over a short interval, not over a process's lifetime.
+
 ## 0.7.0 · Unreleased
 
 One path and one entry point for each operation, and typed failures. Packet bytes, messages, ranking and limits are unchanged. There are no compatibility aliases.

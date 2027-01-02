@@ -4,7 +4,7 @@
 /// One sort order for a visible process snapshot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Ranking {
-    /// Ratio of CPU time to elapsed lifetime.
+    /// Use of one logical CPU over a short interval.
     Cpu,
     /// Resident set including shared pages.
     Resident,
