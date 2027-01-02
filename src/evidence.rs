@@ -81,7 +81,9 @@ impl Query {
                 .build()
                 .map(Self::Pattern)
                 .map_err(|_| "invalid or oversized regex"),
-            "filter" => bd_search::Query::parse(term).map(Self::Filter),
+            "filter" => bd_search::Query::parse(term)
+                .map(Self::Filter)
+                .map_err(bd_search::QueryError::message),
             "fuzzy" => Ok(Self::Fuzzy(term.to_ascii_lowercase())),
             _ => Err("expected literal, regex, fuzzy or filter"),
         }
@@ -93,7 +95,7 @@ impl Query {
             Self::Literal(s) => (0, line.find(s)?),
             Self::Pattern(r) => (0, r.find(line)?.start()),
             Self::Filter(filter) => return filter.find(line),
-            Self::Fuzzy(term) => fuzzy_match(term, line)?,
+            Self::Fuzzy(term) => return fuzzy_match(term, line),
         };
         Some(bd_search::Match {
             cost,
@@ -222,7 +224,6 @@ pub fn excerpt(line: &str, start: usize) -> String {
     out
 }
 
-pub use bd_search::fuzzy_cost;
 use bd_search::fuzzy_match;
 
 #[cfg(test)]

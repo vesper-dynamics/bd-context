@@ -80,7 +80,9 @@ impl Focus {
                 found += 1;
                 at.get_or_insert(pos);
             } else if term.len() >= 4
-                && let Some((cost, pos)) = bd_search::fuzzy_match(term, text)
+                && let Some(bd_search::Match {
+                    cost, anchor: pos, ..
+                }) = bd_search::fuzzy_match(term, text)
                 // The ranking cost counts scalars. The anchor counts bytes.
                 // A wide prefix must not disguise a scattered subsequence.
                 && cost.saturating_sub(text[..pos].chars().count()) <= 6

@@ -213,7 +213,7 @@ pub fn suggest(input: &str) -> Vec<&'static Skill> {
     for skill in ALL {
         let score = std::iter::once(skill.id)
             .chain(skill.cues.split('|'))
-            .filter_map(|cue| crate::evidence::fuzzy_cost(input, cue))
+            .filter_map(|cue| bd_search::fuzzy_match(input, cue).map(|hit| hit.cost))
             .min();
         if let Some(cost) = score {
             ranked.push((cost, skill));
