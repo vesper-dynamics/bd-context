@@ -4,7 +4,7 @@ Select evidence and assemble requests within explicit budgets.
 
 Follow the [shared rules](../baby-dragon/AGENTS.md). [HANDOFF.md](HANDOFF.md) says what is true now.
 
-**Start in** [src/context/chat.rs](src/context/chat.rs) and [tests/packets.rs](tests/packets.rs); [ownership](docs/architecture.md).
+**Start in** [src/request/chat.rs](src/request/chat.rs) and [tests/packets.rs](tests/packets.rs); [ownership](docs/architecture.md).
 
 **Rules here**
 

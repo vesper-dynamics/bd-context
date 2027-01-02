@@ -13,7 +13,7 @@ dependencies = [
 
 [[package]]
 name = "bd-context"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "bd-praxis",
  "bd-search",
@@ -24,7 +24,7 @@ dependencies = [
 
 [[package]]
 name = "bd-praxis"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "serde",
 ]

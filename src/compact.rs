@@ -1,6 +1,6 @@
 //! Preserve the observation schema under pressure. Drop suffixes of large
 //! collections first. Never turn serialized JSON into a quoted prefix.
-use super::{CleanStats, clean_value};
+use crate::{CleanStats, Error, clean_value};
 use serde_json::{Value, json};
 
 fn largest(value: &mut Value, arrays: bool) -> Option<(usize, &mut Value)> {
@@ -22,10 +22,7 @@ fn largest(value: &mut Value, arrays: bool) -> Option<(usize, &mut Value)> {
 
 /// Clean a host observation object, preserving provenance and explicit loss.
 /// A ceiling too small for even coverage metadata fails closed.
-pub fn compact_observation(
-    input: &Value,
-    limit: usize,
-) -> Result<(Value, CleanStats), &'static str> {
+pub fn compact_observation(input: &Value, limit: usize) -> Result<(Value, CleanStats), Error> {
     compact(input, limit, false)
 }
 
@@ -33,7 +30,7 @@ pub(crate) fn compact(
     input: &Value,
     limit: usize,
     ranked: bool,
-) -> Result<(Value, CleanStats), &'static str> {
+) -> Result<(Value, CleanStats), Error> {
     let (mut out, mut stats) = clean_value(input, usize::MAX);
     let mut omitted = out["omitted_entries"].as_u64().unwrap_or(0) as usize;
     loop {
@@ -42,7 +39,7 @@ pub(crate) fn compact(
             return Ok((out, stats));
         }
         if !out.is_object() {
-            return Err("expected observation object");
+            return Err(Error::InvalidObservation);
         }
         out["partial"] = json!(true);
         if ranked && out.get("guide").is_some() {
@@ -68,7 +65,7 @@ pub(crate) fn compact(
             stats.clipped_strings += 1;
             out["clipped"] = json!(true);
         } else {
-            return Err("observation structure exceeds byte budget");
+            return Err(Error::ObservationOverBudget);
         }
     }
 }

@@ -1,5 +1,6 @@
 //! Compact already relevance-ranked groups without editing their source records.
 //! Competing versions of a fact belong in the same indivisible group.
+use crate::Error;
 use serde::Serialize;
 
 /// Recomputed working view; the caller retains all original records.
@@ -21,17 +22,17 @@ pub fn compact_ranked<T: Serialize>(
     ranked: &[T],
     upstream_omissions: usize,
     max_bytes: usize,
-) -> Result<WorkingView, &'static str> {
+) -> Result<WorkingView, Error> {
     let total = upstream_omissions.saturating_add(ranked.len());
     let base = format!("{{\"groups\":[],\"omitted\":{total}}}").len();
     if base > max_bytes {
-        return Err("working view metadata exceeds byte budget");
+        return Err(Error::ViewOverBudget);
     }
     let mut used = base;
     let mut included = Vec::new();
     let mut groups: Vec<Vec<u8>> = Vec::new();
     for (index, group) in ranked.iter().enumerate() {
-        let encoded = serde_json::to_vec(group).map_err(|_| "invalid working group")?;
+        let encoded = serde_json::to_vec(group).map_err(|_| Error::InvalidGroup)?;
         let extra = encoded
             .len()
             .saturating_add(usize::from(!groups.is_empty()));
@@ -61,7 +62,7 @@ pub fn compact_ranked<T: Serialize>(
 mod tests {
     use super::*;
     #[test]
-    fn groups_are_atomic_and_recomputed_from_source() -> Result<(), &'static str> {
+    fn groups_are_atomic_and_recomputed_from_source() -> Result<(), Error> {
         let source = vec![
             vec!["long".repeat(100), "conflicting alternative".into()],
             vec!["fresh".into()],
@@ -73,7 +74,7 @@ mod tests {
         let wide = compact_ranked(&source, 2, 1024)?;
         assert_eq!(wide.included, [0, 1]);
         let value: serde_json::Value =
-            serde_json::from_slice(&wide.packet).map_err(|_| "invalid JSON")?;
+            serde_json::from_slice(&wide.packet).map_err(|_| Error::Encode)?;
         assert_eq!(value["groups"][0][1], "conflicting alternative");
         assert_eq!(wide.omitted, 2);
         assert!(compact_ranked(&source, 0, 4).is_err());

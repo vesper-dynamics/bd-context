@@ -1,20 +1,43 @@
 //! Multi-turn local `/ask` packet assembly with optional tool definitions and
 //! in-flight tool messages. Rebuild from originals at each budget tier.
-use super::{Budget, CleanStats, Packet, clean, clean_text, clean_value};
-use crate::Focus;
-use crate::praxis::Task;
+use super::{Budget, Packet, Request};
+use crate::{
+    CleanStats, Error, Focus,
+    clean::{clean_text, clean_value, walk},
+};
+use bd_praxis::{Check, StepProgress, Task};
 use serde_json::{Value, json};
+
+/// Who wrote a prior chat message.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TurnRole {
+    /// The person asking.
+    User,
+    /// The model answering.
+    Assistant,
+}
+
+impl TurnRole {
+    /// Chat role on the wire.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::User => "user",
+            Self::Assistant => "assistant",
+        }
+    }
+}
 
 /// One prior interactive `/ask` exchange kept in bounded session memory.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Turn {
-    /// OpenAI chat role (`"user"` or `"assistant"`).
-    pub role: &'static str,
+    /// Author of the message.
+    pub role: TurnRole,
     /// Cleaned message text.
     pub content: String,
 }
 
 /// Inputs for a multi-turn, tool-capable local `/ask` request.
+#[derive(Clone, Copy)]
 pub struct ChatRequest<'a> {
     /// Selected model name.
     pub model: &'a str,
@@ -30,27 +53,24 @@ pub struct ChatRequest<'a> {
     pub tool_messages: &'a [Value],
     /// Optional OpenAI-compatible tool definitions offered on this round.
     pub tools: Option<&'a [Value]>,
+    /// Plan to project read-only. Its presence excludes prior turns.
+    pub task: Option<&'a Task>,
 }
 
 impl Budget {
-    /// Build a multi-turn local `/ask` packet with optional tool schemas and
-    /// in-flight tool messages. Prior turns are dropped oldest-first to fit.
+    /// Build a multi-turn local `/ask` packet with optional tool schemas,
+    /// in-flight tool messages and a read-only plan projection.
+    ///
+    /// Prior turns are dropped oldest-first to fit, and a request about a task
+    /// is isolated from them entirely. The question, plan constraints, protocol
+    /// IDs and assistant call arguments are never clipped.
     ///
     /// # Errors
-    /// Returns an error when mandatory current input, tool definitions, or
-    /// tool observations exceed [the available input budget](Self::input_limit).
-    pub fn build_chat(&self, req: &ChatRequest<'_>) -> Result<Packet, &'static str> {
-        self.build_chat_for(req, None)
-    }
-
-    /// Build a loopback chat with an optional read-only Praxis projection.
-    /// Task questions are isolated from general chat memory. Never clip the
-    /// question, plan constraints, protocol IDs or assistant call arguments.
-    pub fn build_chat_for(
-        &self,
-        req: &ChatRequest<'_>,
-        task: Option<&Task>,
-    ) -> Result<Packet, &'static str> {
+    /// Returns [`Error::OverBudget`] when mandatory current input, tool
+    /// definitions, or tool observations exceed
+    /// [the available input budget](Self::input_limit).
+    pub fn build_chat(&self, req: &ChatRequest<'_>) -> Result<Packet, Error> {
+        let task = req.task;
         let topic = task
             .map(|t| {
                 format!(
@@ -98,7 +118,7 @@ impl Budget {
                 break;
             }
         }
-        Err("mandatory context exceeds budget; narrow the operation")
+        Err(Error::OverBudget)
     }
 
     fn try_chat(
@@ -109,7 +129,7 @@ impl Budget {
         chosen: &[usize],
         rows: usize,
         bytes: usize,
-    ) -> Result<Option<Packet>, &'static str> {
+    ) -> Result<Option<Packet>, Error> {
         let (system, mut stats) = clean_text(req.system, None);
         let (question, q_stats) = clean_text(req.question, None);
         stats += q_stats;
@@ -127,7 +147,7 @@ impl Budget {
         for msg in req.tool_messages {
             let mut m = msg.clone();
             if m.get("role").and_then(Value::as_str) == Some("tool") {
-                let text = m["content"].as_str().ok_or("missing tool result")?;
+                let text = m["content"].as_str().ok_or(Error::MissingToolResult)?;
                 if let Ok(data @ Value::Object(_)) = serde_json::from_str(text) {
                     let (value, delta) = evidence(&data, focus, rows, bytes)?;
                     clipped |= value["partial"] == true;
@@ -140,7 +160,7 @@ impl Budget {
                     m["content"] = v;
                 }
             } else {
-                clean::walk(&mut m, None, &mut stats);
+                walk(&mut m, None, &mut stats);
             }
             clean_tool_msgs.push(m);
         }
@@ -182,7 +202,7 @@ impl Budget {
             );
             messages.push(json!({"role": "system", "content": system}));
             for (turn, _) in &clean_history[start..] {
-                messages.push(json!({"role": turn.role, "content": turn.content}));
+                messages.push(json!({"role": turn.role.as_str(), "content": turn.content}));
             }
             messages.push(json!({"role": "user", "content": user_content}));
             messages.extend(clean_tool_msgs.iter().cloned());
@@ -201,8 +221,7 @@ impl Budget {
             {
                 envelope["tools"] = Value::Array(defs.to_vec());
             }
-            let encoded =
-                serde_json::to_vec(&envelope).map_err(|_| "cannot encode provider request")?;
+            let encoded = serde_json::to_vec(&envelope).map_err(|_| Error::EncodeRequest)?;
             if encoded.len() <= limit {
                 for (_, delta) in &clean_history[start..] {
                     stats += *delta;
@@ -261,9 +280,15 @@ impl Budget {
         model: &str,
         system: &str,
         question: &str,
-    ) -> Result<ExternalPacket, &'static str> {
-        self.build(model, system, question, None, &[])
-            .map(ExternalPacket)
+    ) -> Result<ExternalPacket, Error> {
+        self.build(&Request {
+            model,
+            system,
+            question,
+            task: None,
+            observations: &[],
+        })
+        .map(ExternalPacket)
     }
 }
 
@@ -296,15 +321,15 @@ fn project(t: &Task, focus: &Focus) -> Value {
             // Disclose the kind and strength of the check. The expected
             // file bytes need not be repeated in a question about progress.
             "check": match &step.check {
-                crate::praxis::Check::FileExact { text, executable, .. } =>
+                Check::FileExact { text, executable, .. } =>
                     json!({"kind":"file_exact","bytes":text.len(),"executable":executable}),
-                crate::praxis::Check::FileContains { .. } => json!({"kind":"file_contains"}),
-                crate::praxis::Check::Executable { .. } => json!({"kind":"executable"}),
-                crate::praxis::Check::File { .. } => json!({"kind":"file"}),
-                crate::praxis::Check::Dir { .. } => json!({"kind":"dir"}),
-                crate::praxis::Check::Cwd { .. } => json!({"kind":"cwd"}),
-                crate::praxis::Check::EnvSet { .. } => json!({"kind":"env_set"}),
-                crate::praxis::Check::ExitZero => json!({"kind":"exit_zero"}),
+                Check::FileContains { .. } => json!({"kind":"file_contains"}),
+                Check::Executable { .. } => json!({"kind":"executable"}),
+                Check::File { .. } => json!({"kind":"file"}),
+                Check::Dir { .. } => json!({"kind":"dir"}),
+                Check::Cwd { .. } => json!({"kind":"cwd"}),
+                Check::EnvSet { .. } => json!({"kind":"env_set"}),
+                Check::ExitZero => json!({"kind":"exit_zero"}),
             },
         })
     });
@@ -314,7 +339,7 @@ fn project(t: &Task, focus: &Focus) -> Value {
             "step": r.step + 1,
             "revision": r.revision,
             "edited_before_submission": r.submitted != r.intended.command,
-            "current": t.current(r),
+            "current": t.is_current(r),
             "exit": r.exit,
             "verdict": r.verdict,
             "file_check": r.file_check,
@@ -327,7 +352,7 @@ fn project(t: &Task, focus: &Focus) -> Value {
     let mut confirmed = Vec::new();
     for index in 0..t.index() {
         match t.progress(index) {
-            Some(crate::praxis::StepProgress::Verified) => confirmed.push(index + 1),
+            Some(StepProgress::Verified) => confirmed.push(index + 1),
             Some(status) => gaps.entry(status).or_insert_with(Vec::new).push(index + 1),
             None => continue,
         }
@@ -336,15 +361,15 @@ fn project(t: &Task, focus: &Focus) -> Value {
         .evidence_gap()
         .map(|g| json!({"step":g.step + 1, "status":g.status, "execution":g.execution}));
 
-    let (verified, exit_only) = t.summary_counts();
+    let proof = t.proof_counts();
     json!({
-        "verified_steps": verified,
+        "verified_steps": proof.verified,
         "verified_step_numbers": confirmed,
         "evidence_gap": gap,
-        "exit_zero_only": exit_only,
+        "exit_zero_only": proof.exit_only,
         "goal": t.goal(),
         "constraints": t.constraints(),
-        "state": format!("{:?}", t.state()),
+        "state": t.state().as_str(),
         "focus": current,
         "steps": t.steps().len(),
         "latest_attempt": last,
@@ -359,7 +384,7 @@ fn evidence(
     focus: &Focus,
     rows: usize,
     bytes: usize,
-) -> Result<(Value, CleanStats), &'static str> {
+) -> Result<(Value, CleanStats), Error> {
     if !item.is_object() {
         return Ok(clean_value(item, bytes));
     }

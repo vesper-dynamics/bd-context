@@ -1,6 +1,9 @@
 //! Workers can name observations, never supply replacement facts. All lines
 //! are projected from the original in-memory page, including after fallback.
-use crate::evidence::{Hit, Page, excerpt};
+use crate::{
+    Error,
+    evidence::{Hit, Page, excerpt},
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -55,22 +58,22 @@ pub fn payload(s: &str) -> &str {
 
 /// Accept one to six distinct references to the supplied page. Reject
 /// malformed, insufficient, duplicate or unknown references as a unit.
-pub fn validate(page: &Page, answer: &str) -> Result<BTreeSet<u64>, &'static str> {
+pub fn validate(page: &Page, answer: &str) -> Result<BTreeSet<u64>, Error> {
     let selection: Selection =
-        serde_json::from_str(payload(answer)).map_err(|_| "invalid JSON selection")?;
+        serde_json::from_str(payload(answer)).map_err(|_| Error::InvalidSelection)?;
     let ids: BTreeSet<_> = selection.lines.iter().copied().collect();
     if selection.insufficient
         || ids.is_empty()
         || ids.len() > 6
         || ids.len() != selection.lines.len()
     {
-        return Err("insufficient, duplicate or excessive references");
+        return Err(Error::UnusableSelection);
     }
     if ids
         .iter()
         .any(|id| !page.hits.iter().any(|h| h.line == *id))
     {
-        return Err("unknown line reference");
+        return Err(Error::UnknownReference);
     }
     Ok(ids)
 }
@@ -99,9 +102,12 @@ pub fn project(page: &Page, selected: Option<&BTreeSet<u64>>) -> Value {
 #[test]
 fn worker_cannot_fabricate_or_hide_boundaries() {
     let data = (1..=15).map(|i| format!("event {i}\n")).collect::<String>();
-    let page = crate::evidence::Query::new("literal", "event")
+    let page = crate::evidence::Query::parse(crate::evidence::Mode::Literal, "event")
         .unwrap()
-        .scan(data.as_bytes(), 1024, std::time::Duration::from_secs(1))
+        .scan(
+            data.as_bytes(),
+            &crate::evidence::ScanOptions::new(1024, std::time::Duration::from_secs(1)),
+        )
         .unwrap();
     for bad in [
         r#"{"lines":[16],"insufficient":false}"#,

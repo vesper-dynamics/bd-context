@@ -1,5 +1,25 @@
 # Change history
 
+## 0.7.0 · Unreleased
+
+One path and one entry point for each operation, and typed failures. Packet bytes, messages, ranking and limits are unchanged. There are no compatibility aliases.
+
+| 0.6 | 0.7 |
+| --- | --- |
+| `&'static str` errors | `Error`, with the same text from `message()` |
+| `context::{Budget, Packet, …}` | `request::{Budget, Packet, …}` |
+| `context::{clean_text, clean_value, compact_observation, CleanStats}` | the same names at the crate root |
+| `context::EvidenceFocus` | `Focus` |
+| `walk` | private; use `clean_value` or `clean_text` |
+| `praxis::…` | depend on bd-praxis directly |
+| `Budget::build(model, system, question, task, evidence)` | `Budget::build(&Request { … })` |
+| `Budget::build_chat_for(&request, task)` | `Budget::build_chat(&request)` with `ChatRequest::task` |
+| `Turn::role` as text | `TurnRole` |
+| `evidence::Query::new("regex", term)` | `evidence::Query::parse(Mode::Regex, term)`; `Mode::parse` reads typed names |
+| `Query::{scan, scan_from, search}` | `Query::scan(reader, &ScanOptions { … })` |
+
+`Error::OverBudget` identifies a request that a smaller one could satisfy. `scope::Rejection` implements `Display` and `std::error::Error`.
+
 ## 0.6.0 · Unreleased
 
 `evidence::fuzzy_cost` is gone. Use `bd_search::fuzzy_match(query, text)` and its `cost`. Evidence selection and ranking are unchanged.

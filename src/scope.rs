@@ -26,7 +26,7 @@ pub struct Scope<'a> {
 }
 
 /// Reasons to discard a cached record without inspecting its contents.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Rejection {
     /// The record belongs to another activity or lacks an identity.
     Task,
@@ -37,6 +37,19 @@ pub enum Rejection {
     /// The host must refresh the sample before it can be used.
     Expired,
 }
+
+impl std::fmt::Display for Rejection {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Task => "the observation belongs to another activity",
+            Self::Source => "the observation source is not allowed here",
+            Self::Future => "the observation is newer than the reference time",
+            Self::Expired => "the observation is too old",
+        })
+    }
+}
+
+impl std::error::Error for Rejection {}
 
 impl Scope<'_> {
     /// Return a borrowed payload only for a fresh, in-scope sample.

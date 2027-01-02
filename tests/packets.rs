@@ -1,9 +1,10 @@
 //! Assert the serialized contract a provider actually receives. This also
 //! protects the more restrictive text-only envelope used by HTTPS.
 use bd_context::{
-    context::{Budget, Packet},
-    praxis::{Step, Task},
+    Error,
+    request::{Budget, ChatRequest, Packet, ReasoningEffort, Request, Turn, TurnRole},
 };
+use bd_praxis::{Check, Outcome, Step, Task, Verdict};
 use serde_json::{Value, json};
 
 fn contents(packet: &Packet) -> Value {
@@ -24,7 +25,15 @@ fn step() -> Step {
 fn text_only_request_has_no_task_fields_and_fits_exactly() {
     let mut budget = Budget::default();
     let request = "quote \" slash \\ 🦀\n";
-    let build = |budget: Budget| budget.build("model", "guide", request, None, &[]);
+    let build = |budget: Budget| {
+        budget.build(&Request {
+            model: "model",
+            system: "guide",
+            question: request,
+            task: None,
+            observations: &[],
+        })
+    };
     let packet = build(budget).unwrap();
     assert_eq!(
         contents(&packet),
@@ -41,9 +50,9 @@ fn text_only_request_has_no_task_fields_and_fits_exactly() {
 #[test]
 fn oversized_history_does_not_hide_smaller_evidence_or_drop_the_current_attempt() {
     let mut task = Task::new("test", vec![step(), step(), step()]).unwrap();
-    task.record("small".into(), 0).unwrap();
-    task.record("x".repeat(8192), 0).unwrap();
-    task.record("failed".into(), 7).unwrap();
+    task.record("small".into(), Outcome::exited(0)).unwrap();
+    task.record("x".repeat(8192), Outcome::exited(0)).unwrap();
+    task.record("failed".into(), Outcome::exited(7)).unwrap();
     for i in 1..=6 {
         task.add_finding(&format!("note {i}")).unwrap();
     }
@@ -51,7 +60,15 @@ fn oversized_history_does_not_hide_smaller_evidence_or_drop_the_current_attempt(
         max_bytes: 2048,
         ..Budget::default()
     };
-    let build = |task: &Task| budget.build("model", "guide", "next", Some(task), &[]);
+    let build = |task: &Task| {
+        budget.build(&Request {
+            model: "model",
+            system: "guide",
+            question: "next",
+            task: Some(task),
+            observations: &[],
+        })
+    };
     let packet = build(&task).unwrap();
     let request = contents(&packet);
     assert_eq!(packet.dropped, 1);
@@ -67,15 +84,22 @@ fn oversized_history_does_not_hide_smaller_evidence_or_drop_the_current_attempt(
         contents(&build(&task).unwrap())["latest_execution"]["current"],
         false
     );
-    task.record("x".repeat(8192), 0).unwrap();
+    task.record("x".repeat(8192), Outcome::exited(0)).unwrap();
     assert!(build(&task).is_err());
 }
 
 #[test]
 fn effort_is_opt_in_and_costs_wire_bytes_before_admission() {
-    use bd_context::context::ReasoningEffort;
     let mut b = Budget::default();
-    let build = |budget: Budget| budget.build("m", "guide", "ask", None, &[]);
+    let build = |budget: Budget| {
+        budget.build(&Request {
+            model: "m",
+            system: "guide",
+            question: "ask",
+            task: None,
+            observations: &[],
+        })
+    };
     let plain = build(b).unwrap();
     let value: Value = serde_json::from_slice(&plain.body).unwrap();
     assert!(value.get("reasoning_effort").is_none());
@@ -93,7 +117,7 @@ fn effort_is_opt_in_and_costs_wire_bytes_before_admission() {
 
 #[test]
 fn protect_observations_without_rewriting_user_commands() {
-    use bd_context::context::{clean_text, clean_value};
+    use bd_context::{clean_text, clean_value};
     let text = "a\x1b]52;X\x07\x1b[31mhi\x1b[0m\u{202e}\u{e0051}\u{200b}\r\nb\r\x00\t";
     assert_eq!(clean_text(text, None).0, "ahi\nb\n\t");
     assert_eq!(clean_text("a\x1b]a\x1b\\b\x1b7c", None).0, "abc");
@@ -105,13 +129,13 @@ fn protect_observations_without_rewriting_user_commands() {
     let row = json!({"hits":[[1,secret],[2,"Authorization: Bearer abcdef"],[3,"https://test/?password=abc&token=123"],[4,"-----BEGIN RSA PRIVATE KEY-----\nabc\n-----END RSA PRIVATE KEY-----"]]});
     let mut b = Budget::default();
     let build = |b: Budget| {
-        b.build(
-            "model",
-            "guide",
-            &format!("  {secret}\u{200c}\t  "),
-            None,
-            std::slice::from_ref(&row),
-        )
+        b.build(&Request {
+            model: "model",
+            system: "guide",
+            question: &format!("  {secret}\u{200c}\t  "),
+            task: None,
+            observations: std::slice::from_ref(&row),
+        })
     };
     let p = build(b).unwrap();
     assert_eq!(p.redacted_tokens, 5);
@@ -136,10 +160,16 @@ fn protect_observations_without_rewriting_user_commands() {
 
 #[test]
 fn compact_arrays_before_clipping_leaves_and_keep_provenance() {
-    use bd_context::context::compact_observation;
+    use bd_context::compact_observation;
     let item = json!({"source":"fixture","data":{"events":vec!["alert";3000]}});
     let p = Budget::default()
-        .build("model", "guide", "ask", None, &[item])
+        .build(&Request {
+            model: "model",
+            system: "guide",
+            question: "ask",
+            task: None,
+            observations: &[item],
+        })
         .unwrap();
     let v = &contents(&p)["observations"][0];
     assert!(p.observations_clipped && v["partial"] == true && v.get("prefix").is_none());
@@ -153,34 +183,33 @@ fn compact_arrays_before_clipping_leaves_and_keep_provenance() {
         compact_observation(&json!({"source":"a","data":["🦀".repeat(1000)]}), 200).unwrap();
     assert!(v.to_string().len() <= 200 && v["clipped"] == true && v["source"] == "a");
 
-    let (clean, _) = bd_context::context::clean_text("before\x1b]0;unterminated\nafter", None);
+    let (clean, _) = bd_context::clean_text("before\x1b]0;unterminated\nafter", None);
     assert_eq!(clean, "before\nafter");
-    let (clean, _) = bd_context::context::clean_text("a\x1b[38;5;\nb", None);
+    let (clean, _) = bd_context::clean_text("a\x1b[38;5;\nb", None);
     assert_eq!(clean, "a\nb");
 }
 
 #[test]
 fn build_chat_drops_oldest_turns_before_failing_and_cleans_tool_results() {
-    use bd_context::context::Turn;
     let budget = Budget {
         max_bytes: 900,
         ..Budget::default()
     };
     let history = vec![
         Turn {
-            role: "user",
+            role: TurnRole::User,
             content: "old ".repeat(120),
         },
         Turn {
-            role: "assistant",
+            role: TurnRole::Assistant,
             content: "reply ".repeat(120),
         },
         Turn {
-            role: "user",
+            role: TurnRole::User,
             content: "recent question".into(),
         },
         Turn {
-            role: "assistant",
+            role: TurnRole::Assistant,
             content: "recent answer".into(),
         },
     ];
@@ -190,7 +219,7 @@ fn build_chat_drops_oldest_turns_before_failing_and_cleans_tool_results() {
         "content": "Authorization: Bearer secret123456\x1b[31m ok\x1b[0m"
     })];
     let p = budget
-        .build_chat(&bd_context::context::ChatRequest {
+        .build_chat(&ChatRequest {
             model: "demo",
             system: "You are Weft.",
             history: &history,
@@ -198,6 +227,7 @@ fn build_chat_drops_oldest_turns_before_failing_and_cleans_tool_results() {
             observations: &[],
             tool_messages: &tool_msgs,
             tools: None,
+            task: None,
         })
         .unwrap();
     assert_eq!(p.dropped, 2);
@@ -226,17 +256,17 @@ fn external_packet_contains_only_explicit_text() {
 
 #[test]
 fn chat_task_projection_is_scoped_and_never_drops_rules_to_fit() {
-    use bd_context::context::{ChatRequest, Turn};
     let mut task = Task::new("investigate", vec![step(), step()]).unwrap();
     task.constrain("do not write").unwrap();
-    task.record("raw-receipt-secret".into(), 1).unwrap();
+    task.record("raw-receipt-secret".into(), Outcome::exited(1))
+        .unwrap();
     let history = [
         Turn {
-            role: "user",
+            role: TurnRole::User,
             content: "failure unrelated".into(),
         },
         Turn {
-            role: "assistant",
+            role: TurnRole::Assistant,
             content: "hidden".into(),
         },
     ];
@@ -248,9 +278,10 @@ fn chat_task_projection_is_scoped_and_never_drops_rules_to_fit() {
         observations: &[],
         tool_messages: &[],
         tools: None,
+        task: Some(&task),
     };
     let mut budget = Budget::default();
-    let packet = budget.build_chat_for(&req, Some(&task)).unwrap();
+    let packet = budget.build_chat(&req).unwrap();
     assert_eq!(packet.dropped, 2);
     assert!(packet.task_bytes > 0);
     let projection = &contents(&packet)["praxis"];
@@ -264,13 +295,12 @@ fn chat_task_projection_is_scoped_and_never_drops_rules_to_fit() {
     assert_eq!(projection["verified_steps"], 0);
     assert!(!String::from_utf8_lossy(&packet.body).contains("raw-receipt-secret"));
     budget.max_bytes = packet.body.len() - 1;
-    assert!(budget.build_chat_for(&req, Some(&task)).is_err());
+    assert_eq!(budget.build_chat(&req).err(), Some(Error::OverBudget));
     assert_eq!(task.receipts().len(), 1);
 }
 
 #[test]
 fn escaped_tool_messages_stay_structured_and_paired_under_pressure() {
-    use bd_context::context::ChatRequest;
     let mut messages = vec![];
     for id in ["one", "two"] {
         messages.push(
@@ -288,6 +318,7 @@ fn escaped_tool_messages_stay_structured_and_paired_under_pressure() {
         observations: &[],
         tool_messages: &messages,
         tools: None,
+        task: None,
     };
     let p = Budget {
         max_bytes: 2300,
@@ -310,7 +341,13 @@ fn escaped_tool_messages_stay_structured_and_paired_under_pressure() {
 #[test]
 fn inconsistent_client_counters_cannot_break_diagnostics() {
     let mut packet = Budget::default()
-        .build("local", "review", "status", None, &[])
+        .build(&Request {
+            model: "local",
+            system: "review",
+            question: "status",
+            task: None,
+            observations: &[],
+        })
         .unwrap();
     packet.system_bytes = usize::MAX;
     assert!(packet.breakdown().contains("framing 0"));
@@ -318,24 +355,32 @@ fn inconsistent_client_counters_cannot_break_diagnostics() {
 
 #[test]
 fn task_uses_current_proof_even_when_last_execution_succeeded() {
-    use bd_context::{context::ChatRequest, praxis::Verdict};
     let mut task = Task::new("test", vec![step(), step(), step()]).unwrap();
-    task.record("true".into(), 0).unwrap();
-    task.record_checked("true".into(), 0, Verdict::ExitZero, None)
-        .unwrap();
+    task.record("true".into(), Outcome::exited(0)).unwrap();
+    task.record(
+        "true".into(),
+        Outcome {
+            verdict: Verdict::ExitZero,
+            ..Outcome::exited(0)
+        },
+    )
+    .unwrap();
     task.attest(1, Verdict::Contradicted("later mismatch".into()))
         .unwrap();
-    let req = ChatRequest {
-        model: "m",
-        system: "s",
-        history: &[],
-        question: "next?",
-        observations: &[],
-        tool_messages: &[],
-        tools: None,
+    let build = |task: &Task| {
+        let req = ChatRequest {
+            model: "m",
+            system: "s",
+            history: &[],
+            question: "next?",
+            observations: &[],
+            tool_messages: &[],
+            tools: None,
+            task: Some(task),
+        };
+        contents(&Budget::default().build_chat(&req).unwrap())
     };
-    let packet = Budget::default().build_chat_for(&req, Some(&task)).unwrap();
-    let data = contents(&packet);
+    let data = build(&task);
     assert_eq!(
         data["praxis"]["unverified_prior_steps"],
         json!({"contradicted":[1], "exit_zero_only":[2]})
@@ -347,18 +392,17 @@ fn task_uses_current_proof_even_when_last_execution_succeeded() {
     );
     task.attest(1, Verdict::Confirmed("confirmed".into()))
         .unwrap();
-    let updated = contents(&Budget::default().build_chat_for(&req, Some(&task)).unwrap());
+    let updated = build(&task);
     assert_eq!(updated["praxis"]["verified_step_numbers"], json!([1]));
     assert_eq!(updated["praxis"]["evidence_gap"]["step"], 2);
-    task.reopen(1).unwrap();
-    let reopened = contents(&Budget::default().build_chat_for(&req, Some(&task)).unwrap());
+    task.reopen(0).unwrap();
+    let reopened = build(&task);
     assert_eq!(reopened["praxis"]["verified_step_numbers"], json!([]));
     assert_eq!(reopened["praxis"]["evidence_gap"], Value::Null);
 }
 
 #[test]
 fn a_full_task_keeps_early_gaps_under_a_small_wire_limit() {
-    use bd_context::context::ChatRequest;
     let mut task = Task::new("audit", vec![step()]).unwrap();
     for _ in 1..128 {
         task.skip().unwrap();
@@ -372,12 +416,13 @@ fn a_full_task_keeps_early_gaps_under_a_small_wire_limit() {
         observations: &[],
         tool_messages: &[],
         tools: None,
+        task: Some(&task),
     };
     let budget = Budget {
         max_bytes: 1600,
         ..Budget::default()
     };
-    let packet = budget.build_chat_for(&req, Some(&task)).unwrap();
+    let packet = budget.build_chat(&req).unwrap();
     let data = contents(&packet);
     assert_eq!(
         data["praxis"]["unverified_prior_steps"]["skipped"],
@@ -389,7 +434,6 @@ fn a_full_task_keeps_early_gaps_under_a_small_wire_limit() {
 
 #[test]
 fn task_focus_names_the_proof_without_copying_check_text() {
-    use bd_context::{context::ChatRequest, praxis::Check};
     let mut file = step();
     file.check = Check::FileExact {
         path: "run.sh".into(),
@@ -405,10 +449,9 @@ fn task_focus_names_the_proof_without_copying_check_text() {
         observations: &[],
         tool_messages: &[],
         tools: None,
+        task: Some(&task),
     };
-    let packet = Budget::default()
-        .build_chat_for(&request, Some(&task))
-        .unwrap();
+    let packet = Budget::default().build_chat(&request).unwrap();
     let data = contents(&packet);
     assert_eq!(
         data["praxis"]["focus"]["check"],

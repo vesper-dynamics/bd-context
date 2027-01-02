@@ -1,4 +1,5 @@
 //! Rank only known evidence shapes. Arbitrary arrays may be ordered records.
+use crate::{CleanStats, Error};
 use serde_json::{Value, json};
 use std::cmp::Reverse;
 
@@ -152,7 +153,7 @@ impl Focus {
         item: &Value,
         cap: usize,
         bytes: usize,
-    ) -> Result<(Value, crate::CleanStats), &'static str> {
+    ) -> Result<(Value, CleanStats), Error> {
         let mut data = item.clone();
         let ranked = self.select(&mut data, cap);
         if ranked && data.to_string().len() > bytes {

@@ -163,20 +163,20 @@ impl Page {
 
 #[test]
 fn a_midstream_incident_survives_sampling_without_a_worker() {
-    use crate::{evidence::Query, selection};
+    use crate::selection;
     let log = format!(
         "{}service ERROR ID 74\n{}",
         "service up\n".repeat(12000),
         "service up\n".repeat(8000)
     );
-    let page = Query::new("literal", "service")
+    let page = crate::evidence::Query::parse(crate::evidence::Mode::Literal, "service")
         .unwrap()
-        .search(
+        .scan(
             log.as_bytes(),
-            1,
-            1 << 20,
-            std::time::Duration::from_secs(3),
-            Some("What error ID appears?"),
+            &crate::evidence::ScanOptions {
+                objective: Some("What error ID appears?"),
+                ..crate::evidence::ScanOptions::new(1 << 20, std::time::Duration::from_secs(3))
+            },
         )
         .unwrap();
     assert!(page.reached_end);
@@ -197,14 +197,14 @@ fn grouping_preserves_boundaries_corrections_and_distinct_clipped_rows() {
         ".".repeat(400),
         ".".repeat(400)
     );
-    let page = crate::evidence::Query::new("filter", "^svc !debug")
+    let page = crate::evidence::Query::parse(crate::evidence::Mode::Filter, "^svc !debug")
         .unwrap()
-        .search(
+        .scan(
             log.as_bytes(),
-            1,
-            65536,
-            std::time::Duration::from_secs(1),
-            Some("Which restart?"),
+            &crate::evidence::ScanOptions {
+                objective: Some("Which restart?"),
+                ..crate::evidence::ScanOptions::new(65536, std::time::Duration::from_secs(1))
+            },
         )
         .unwrap();
     assert_eq!(page.matches, 1005);
@@ -222,14 +222,14 @@ fn objective_prefers_exact_anchors_and_counts_gaps_in_scalars() {
         "界".repeat(30),
         ".".repeat(400)
     );
-    let page = crate::evidence::Query::new("literal", "svc")
+    let page = crate::evidence::Query::parse(crate::evidence::Mode::Literal, "svc")
         .unwrap()
-        .search(
+        .scan(
             log.as_bytes(),
-            1,
-            65536,
-            std::time::Duration::from_secs(1),
-            Some("reset fatal"),
+            &crate::evidence::ScanOptions {
+                objective: Some("reset fatal"),
+                ..crate::evidence::ScanOptions::new(65536, std::time::Duration::from_secs(1))
+            },
         )
         .unwrap();
     assert_eq!(page.hits[1].line, 4);

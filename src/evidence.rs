@@ -1,21 +1,73 @@
 //! Single-pass local retrieval. Retain a ranked page and the current line,
 //! never the whole source. Coverage and display clipping are separate facts.
+use crate::Error;
+use bd_search::fuzzy_match;
 use regex::{Regex, RegexBuilder};
 use std::{
     io::{self, BufRead},
     time::{Duration, Instant},
 };
 
-/// A line predicate compiled once for a bounded scan.
-pub enum Query {
+/// How a search term is interpreted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
     /// Case-sensitive substring.
-    Literal(String),
-    /// Compiled regular expression applied to one line at a time.
-    Pattern(Regex),
+    Literal,
+    /// Regular expression applied to one line at a time.
+    Regex,
     /// Ordered subsequence with ASCII case folding.
-    Fuzzy(String),
+    Fuzzy,
     /// Multi-term search expression over a physical line.
+    Filter,
+}
+
+impl Mode {
+    /// Read the mode a person typed: `literal`, `regex`, `fuzzy` or `filter`.
+    pub fn parse(name: &str) -> Result<Self, Error> {
+        match name {
+            "literal" => Ok(Self::Literal),
+            "regex" => Ok(Self::Regex),
+            "fuzzy" => Ok(Self::Fuzzy),
+            "filter" => Ok(Self::Filter),
+            _ => Err(Error::UnknownMode),
+        }
+    }
+}
+
+/// A line predicate compiled once for a bounded scan.
+pub struct Query(Predicate);
+
+enum Predicate {
+    Literal(String),
+    Pattern(Regex),
+    Fuzzy(String),
     Filter(bd_search::Query),
+}
+
+/// Limits and ranking for one scan.
+#[derive(Clone, Copy, Debug)]
+pub struct ScanOptions<'a> {
+    /// Maximum bytes consumed, including any prefix before `from_line`.
+    pub max_bytes: u64,
+    /// Maximum time, checked between buffer reads.
+    pub timeout: Duration,
+    /// First physical, one-based line eligible to match. The prefix is read
+    /// under the same limits, so a large offset cannot bypass them.
+    pub from_line: u64,
+    /// Question that orders the candidates. It never changes which lines match.
+    pub objective: Option<&'a str>,
+}
+
+impl ScanOptions<'_> {
+    /// Scan from the first line without an objective.
+    pub const fn new(max_bytes: u64, timeout: Duration) -> Self {
+        Self {
+            max_bytes,
+            timeout,
+            from_line: 1,
+            objective: None,
+        }
+    }
 }
 
 /// Byte coordinates for bounded lookaround. These refer to one version
@@ -67,35 +119,35 @@ pub struct Page {
 }
 
 impl Query {
-    /// Compile a literal, regex, fuzzy or filter query. Reject an unknown mode, an
-    /// empty or oversized term, or a regex that fails bounded compilation.
-    pub fn new(mode: &str, term: &str) -> Result<Self, &'static str> {
+    /// Compile a term. Reject one that is empty or oversized, or an expression
+    /// that fails bounded compilation.
+    pub fn parse(mode: Mode, term: &str) -> Result<Self, Error> {
         if term.is_empty() || term.len() > 256 {
-            return Err("provide a 1–256 byte query");
+            return Err(Error::InvalidTerm);
         }
-        match mode {
-            "literal" => Ok(Self::Literal(term.into())),
-            "regex" => RegexBuilder::new(term)
+        Ok(Self(match mode {
+            Mode::Literal => Predicate::Literal(term.into()),
+            Mode::Regex => RegexBuilder::new(term)
                 .size_limit(1 << 20)
                 .dfa_size_limit(1 << 20)
                 .build()
-                .map(Self::Pattern)
-                .map_err(|_| "invalid or oversized regex"),
-            "filter" => bd_search::Query::parse(term)
-                .map(Self::Filter)
-                .map_err(bd_search::QueryError::message),
-            "fuzzy" => Ok(Self::Fuzzy(term.to_ascii_lowercase())),
-            _ => Err("expected literal, regex, fuzzy or filter"),
-        }
+                .map(Predicate::Pattern)
+                .map_err(|_| Error::InvalidRegex)?,
+            Mode::Filter => bd_search::Query::parse(term)
+                .map(Predicate::Filter)
+                .map_err(Error::Filter)?,
+            Mode::Fuzzy => Predicate::Fuzzy(term.to_ascii_lowercase()),
+        }))
     }
+
     /// Return a ranking cost and the byte boundary at which to anchor the
     /// excerpt. Display clipping must not drop a late match on a long line.
     fn locate(&self, line: &str) -> Option<bd_search::Match> {
-        let (cost, anchor) = match self {
-            Self::Literal(s) => (0, line.find(s)?),
-            Self::Pattern(r) => (0, r.find(line)?.start()),
-            Self::Filter(filter) => return filter.find(line),
-            Self::Fuzzy(term) => return fuzzy_match(term, line),
+        let (cost, anchor) = match &self.0 {
+            Predicate::Literal(s) => (0, line.find(s)?),
+            Predicate::Pattern(r) => (0, r.find(line)?.start()),
+            Predicate::Filter(filter) => return filter.find(line),
+            Predicate::Fuzzy(term) => return fuzzy_match(term, line),
         };
         Some(bd_search::Match {
             cost,
@@ -104,49 +156,25 @@ impl Query {
         })
     }
 
-    /// Stop at the byte/time limit, with a maximum 64 KiB per physical line.
-    /// Oversized or binary records never count as negative matches.
-    pub fn scan(&self, reader: impl BufRead, limit: u64, timeout: Duration) -> io::Result<Page> {
-        self.scan_from(reader, 1, limit, timeout)
-    }
-
-    /// The offset is a physical, one-based source line. Read the prefix under
-    /// the same I/O limits so a large offset cannot bypass the scan budget.
-    pub fn scan_from(
-        &self,
-        reader: impl BufRead,
-        from_line: u64,
-        limit: u64,
-        timeout: Duration,
-    ) -> io::Result<Page> {
-        self.search(reader, from_line, limit, timeout, None)
-    }
-
-    /// The objective affects ranking only. Keep the original match predicate,
-    /// coverage accounting, and source line numbering identical to a local scan.
+    /// Read until the byte or time limit, with a maximum 64 KiB per physical
+    /// line. Oversized or binary records never count as negative matches.
     ///
     /// # Errors
     /// Propagates reader errors. Time and byte limits return a partial page.
     /// A blocking reader must enforce its own I/O deadlines.
-    pub fn search(
-        &self,
-        mut reader: impl BufRead,
-        from_line: u64,
-        limit: u64,
-        timeout: Duration,
-        objective: Option<&str>,
-    ) -> io::Result<Page> {
-        let mut focus = crate::ranking::Focus::new(objective);
+    pub fn scan(&self, mut reader: impl BufRead, options: &ScanOptions<'_>) -> io::Result<Page> {
+        let limit = options.max_bytes;
+        let mut focus = crate::ranking::Focus::new(options.objective);
         let mut page = Page {
-            fuzzy: matches!(self, Self::Fuzzy(_) | Self::Filter(_)),
-            from_line: from_line.max(1),
+            fuzzy: matches!(self.0, Predicate::Fuzzy(_) | Predicate::Filter(_)),
+            from_line: options.from_line.max(1),
             ..Page::default()
         };
         let start = Instant::now();
         let mut bytes = Vec::new();
         let mut overflow = false;
         let mut number = 0;
-        while page.scanned < limit && start.elapsed() < timeout {
+        while page.scanned < limit && start.elapsed() < options.timeout {
             let buf = reader.fill_buf()?;
             let eof = buf.is_empty();
             if eof && bytes.is_empty() && !overflow {
@@ -224,8 +252,6 @@ pub fn excerpt(line: &str, start: usize) -> String {
     out
 }
 
-use bd_search::fuzzy_match;
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -238,12 +264,11 @@ mod tests {
             "x".repeat(66000),
             "error\n".repeat(1000)
         );
-        let q = Query::new("regex", "(?i)error").unwrap();
+        let q = Query::parse(Mode::Regex, "(?i)error").unwrap();
         let page = q
             .scan(
                 BufReader::with_capacity(17, raw.as_bytes()),
-                100000,
-                Duration::from_secs(3),
+                &ScanOptions::new(100000, Duration::from_secs(3)),
             )
             .unwrap();
         assert_eq!(
@@ -255,17 +280,25 @@ mod tests {
             ),
             (1001, 16, 1, true)
         );
-        let page = q.scan(raw.as_bytes(), 100, Duration::from_secs(1)).unwrap();
+        let page = q
+            .scan(
+                raw.as_bytes(),
+                &ScanOptions::new(100, Duration::from_secs(1)),
+            )
+            .unwrap();
         assert!(!page.reached_end);
     }
 
     #[test]
     fn long_unicode_lines_retain_late_matches() {
         let raw = format!("{}NX-274", "中".repeat(18000));
-        for mode in ["literal", "regex", "fuzzy"] {
-            let page = Query::new(mode, "NX-274")
+        for mode in [Mode::Literal, Mode::Regex, Mode::Fuzzy] {
+            let page = Query::parse(mode, "NX-274")
                 .unwrap()
-                .scan(raw.as_bytes(), 65536, Duration::from_secs(1))
+                .scan(
+                    raw.as_bytes(),
+                    &ScanOptions::new(65536, Duration::from_secs(1)),
+                )
                 .unwrap();
             assert!(page.hits[0].excerpt.starts_with('…'));
             assert!(page.hits[0].excerpt.ends_with("NX-274"));
@@ -275,9 +308,15 @@ mod tests {
     #[test]
     fn exact_scan_samples_both_boundaries_and_can_refocus() {
         let raw = "event\n".repeat(100);
-        let q = Query::new("literal", "event").unwrap();
+        let q = Query::parse(Mode::Literal, "event").unwrap();
         let page = q
-            .scan_from(raw.as_bytes(), 30, 4096, Duration::from_secs(1))
+            .scan(
+                raw.as_bytes(),
+                &ScanOptions {
+                    from_line: 30,
+                    ..ScanOptions::new(4096, Duration::from_secs(1))
+                },
+            )
             .unwrap();
         assert_eq!(page.matches, 71);
         assert_eq!(page.hits[0].line, 30);
@@ -290,9 +329,12 @@ mod tests {
     #[test]
     fn fuzzy_ranks_late_exact_match_first() {
         let raw = format!("{}abc", "a b c\n".repeat(60));
-        let page = Query::new("fuzzy", "ABC")
+        let page = Query::parse(Mode::Fuzzy, "ABC")
             .unwrap()
-            .scan(raw.as_bytes(), 1024, Duration::from_secs(1))
+            .scan(
+                raw.as_bytes(),
+                &ScanOptions::new(1024, Duration::from_secs(1)),
+            )
             .unwrap();
         assert_eq!(page.hits[0].line, 61);
     }

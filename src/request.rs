@@ -1,12 +1,14 @@
 //! One serialization boundary for model requests. The current operation must
 //! fit on its own. Additional receipts are optional and remain attributable.
 mod chat;
-use crate as clean;
-pub use crate::Focus as EvidenceFocus;
-pub use crate::{CleanStats, clean_text, clean_value, compact_observation};
-pub use chat::{ChatRequest, ExternalPacket, Turn};
+pub use chat::{ChatRequest, ExternalPacket, Turn, TurnRole};
 
-use crate::praxis::{Receipt, Step, Task};
+use crate::{
+    CleanStats, Error,
+    clean::{clean_text, clean_value, walk},
+    compact_observation,
+};
+use bd_praxis::{Receipt, Step, Task};
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -124,8 +126,23 @@ impl Packet {
     }
 }
 
+/// Inputs for one self-contained local request.
+#[derive(Clone, Copy)]
+pub struct Request<'a> {
+    /// Selected model name.
+    pub model: &'a str,
+    /// System instructions.
+    pub system: &'a str,
+    /// Current request. Never truncated.
+    pub question: &'a str,
+    /// Plan whose focus, rules and receipts accompany the request.
+    pub task: Option<&'a Task>,
+    /// Host observations. Cleaned, masked and compacted before encoding.
+    pub observations: &'a [Value],
+}
+
 #[derive(Serialize)]
-struct Request<'a> {
+struct Content<'a> {
     request: &'a str,
     observations: &'a [Value],
     receipts: Vec<Execution<'a>>,
@@ -135,7 +152,7 @@ struct Request<'a> {
 
 #[derive(Serialize)]
 struct PlanContext<'a> {
-    task: Focus<'a>,
+    task: FocusContext<'a>,
     user_findings: Vec<&'a String>,
     earlier_findings_omitted: usize,
     pending_step_count: usize,
@@ -144,12 +161,12 @@ struct PlanContext<'a> {
 }
 
 #[derive(Serialize)]
-struct Focus<'a> {
+struct FocusContext<'a> {
     goal: &'a str,
     constraints: &'a [String],
     focus: Option<&'a Step>,
     step_index: usize,
-    state: String,
+    state: &'static str,
 }
 
 /// A prior attempt can explain a revision without proving the current step.
@@ -164,7 +181,7 @@ impl<'a> Execution<'a> {
     fn project(task: &Task, receipt: &'a Receipt) -> Self {
         Self {
             receipt,
-            current: task.current(receipt),
+            current: task.is_current(receipt),
         }
     }
 }
@@ -173,12 +190,12 @@ impl<'a> From<&'a Task> for PlanContext<'a> {
     fn from(task: &'a Task) -> Self {
         const FINDINGS: usize = 4;
         Self {
-            task: Focus {
+            task: FocusContext {
                 goal: task.goal(),
                 constraints: task.constraints(),
                 focus: task.focus(),
                 step_index: task.index(),
-                state: format!("{:?}", task.state()),
+                state: task.state().as_str(),
             },
             user_findings: task.findings().iter().rev().take(FINDINGS).collect(),
             earlier_findings_omitted: task.findings().len().saturating_sub(FINDINGS),
@@ -203,27 +220,20 @@ impl Budget {
     /// # Errors
     /// Returns an error before transmission when encoding fails or the mandatory
     /// request exceeds [the available input budget](Self::input_limit).
-    pub fn build(
-        &self,
-        model: &str,
-        system: &str,
-        question: &str,
-        task: Option<&Task>,
-        evidence: &[Value],
-    ) -> Result<Packet, &'static str> {
+    pub fn build(&self, req: &Request<'_>) -> Result<Packet, Error> {
         const PRIOR_RECEIPTS: usize = 6;
-        let mut request = serde_json::to_value(Request {
-            request: question,
+        let mut request = serde_json::to_value(Content {
+            request: req.question,
             observations: &[],
             receipts: Vec::new(),
-            plan: task.map(PlanContext::from),
+            plan: req.task.map(PlanContext::from),
         })
-        .map_err(|_| "cannot encode context")?;
-        let (system, mut stats) = clean_text(system, None);
-        clean::walk(&mut request, None, &mut stats);
-        let mut observations = Vec::with_capacity(evidence.len());
+        .map_err(|_| Error::Encode)?;
+        let (system, mut stats) = clean_text(req.system, None);
+        walk(&mut request, None, &mut stats);
+        let mut observations = Vec::with_capacity(req.observations.len());
         let mut clipped = false;
-        for item in evidence {
+        for item in req.observations {
             // Inspectors label their source. Worker/file packets have their
             // own sampling and must retain every referenced line number.
             let (value, delta) = if item.get("source").is_some() {
@@ -237,29 +247,27 @@ impl Budget {
         }
         request["observations"] = Value::Array(observations);
         let limit = self.input_limit();
-        let mut body = self.encode(model, &system, &request)?;
+        let mut body = self.encode(req.model, &system, &request)?;
         if body.len() > limit {
-            return Err("mandatory context exceeds budget; narrow the operation");
+            return Err(Error::OverBudget);
         }
         let mut dropped = 0;
-        if let Some(task) = task {
+        if let Some(task) = req.task {
             for receipt in task.receipts().iter().rev().skip(1) {
-                let receipts = request["receipts"]
-                    .as_array_mut()
-                    .ok_or("missing receipts")?;
+                let receipts = request["receipts"].as_array_mut().ok_or(Error::Encode)?;
                 if receipts.len() == PRIOR_RECEIPTS {
                     dropped += 1;
                     continue;
                 }
                 let mut row = json!(Execution::project(task, receipt));
                 let mut delta = CleanStats::default();
-                clean::walk(&mut row, None, &mut delta);
+                walk(&mut row, None, &mut delta);
                 receipts.push(row);
-                let candidate = self.encode(model, &system, &request)?;
+                let candidate = self.encode(req.model, &system, &request)?;
                 if candidate.len() > limit {
                     request["receipts"]
                         .as_array_mut()
-                        .ok_or("missing receipts")?
+                        .ok_or(Error::Encode)?
                         .pop();
                     dropped += 1;
                 } else {
@@ -285,7 +293,7 @@ impl Budget {
         })
     }
 
-    fn encode(&self, model: &str, system: &str, content: &Value) -> Result<Vec<u8>, &'static str> {
+    fn encode(&self, model: &str, system: &str, content: &Value) -> Result<Vec<u8>, Error> {
         let mut body = json!({
             "model": model,
             "stream": true,
@@ -298,6 +306,6 @@ impl Budget {
         if let Some(level) = self.reasoning_effort {
             body["reasoning_effort"] = json!(level.as_str());
         }
-        serde_json::to_vec(&body).map_err(|_| "cannot encode provider request")
+        serde_json::to_vec(&body).map_err(|_| Error::EncodeRequest)
     }
 }

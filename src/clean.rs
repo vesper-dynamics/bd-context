@@ -155,7 +155,7 @@ fn observation(s: &str, stats: &mut CleanStats) -> String {
 }
 
 /// Normalize a caller-owned tree. A leaf limit also enables observation masking.
-pub fn walk(value: &mut Value, limit: Option<usize>, stats: &mut CleanStats) {
+pub(crate) fn walk(value: &mut Value, limit: Option<usize>, stats: &mut CleanStats) {
     match value {
         Value::String(s) => {
             let (mut text, delta) = clean_text(s, None);

@@ -6,7 +6,7 @@ Select evidence and assemble requests within explicit budgets.
 
 Part of the [Baby Dragon](https://github.com/vesper-dynamics/baby-dragon) Rust project family.
 
-Use evidence::Query with an authorized reader. Focus ranks known shapes. Cleaning masks common secrets but cannot guarantee their absence. Budget reserves output and framing, then checks actual encoded size. build_external produces the sealed text-only envelope. The guides feature adds Linux task methods without enabling I/O.
+`request::Budget` encodes requests. Use evidence::Query with an authorized reader. Focus ranks known shapes. Cleaning masks common secrets but cannot guarantee their absence. Budget reserves output and framing, then checks actual encoded size. build_external produces the sealed text-only envelope. The guides feature adds Linux task methods without enabling I/O.
 
 Use `skills::Diagnostic::from_question` with the guides feature to select a single bounded local measurement. A host must grant and collect the source. Local task packets include verified step numbers and a current evidence gap.
 

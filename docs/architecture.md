@@ -6,7 +6,7 @@ Use evidence::Query with an authorized reader. Focus ranks known shapes. Cleanin
 
 [Inventory matching](../src/skills/inventory.rs) uses an explicit local reference and a closed vocabulary. It returns up to three requested IDs. The host decides whether to use them. A vague question, hypothetical, other computer or additional analytical term falls through. A guide supplies interpretation only.
 
-[Chat projection](../src/context/chat.rs) groups one-based unresolved step numbers by their current Praxis status. This preserves earlier contradictions within a small request. The projection includes verified step numbers and one priority evidence gap derived by Praxis. The gap can precede the focus and carries no command text. The focus carries an intended command. The latest attempt records whether the user edited that command without copying the submitted text. The external packet cannot carry this projection.
+[Chat projection](../src/request/chat.rs) groups one-based unresolved step numbers by their current Praxis status. This preserves earlier contradictions within a small request. The projection includes verified step numbers and one priority evidence gap derived by Praxis. The gap can precede the focus and carries no command text. The focus carries an intended command. The latest attempt records whether the user edited that command without copying the submitted text. The external packet cannot carry this projection.
 
 ## Invariant
 
@@ -14,7 +14,7 @@ Always retain the current request or reject it. Keep coverage and provenance vis
 
 ## Change one behavior
 
-Start with [src/context/chat.rs](../src/context/chat.rs). Reproduce it in [tests/packets.rs](../tests/packets.rs) before changing the implementation. Run `cargo run --locked --example basic` for a small working example.
+Start with [src/request/chat.rs](../src/request/chat.rs). Reproduce it in [tests/packets.rs](../tests/packets.rs) before changing the implementation. Run `cargo run --locked --example basic` for a small working example.
 
 Direct sibling dependencies in the manifest — `bd-praxis`, `bd-search`. Other packages resolve through Cargo.lock.
 
